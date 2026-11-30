@@ -1,0 +1,41 @@
+name: Windows x64 Release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      RUSTFLAGS: "-C target-cpu=x86-64-v3"
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release
+        run: cargo build --release --locked --bin vesper
+      - name: Package runtime
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/target/release/D3D12, dist/scripts | Out-Null
+          Copy-Item target/release/vesper.exe dist/target/release/
+          Copy-Item scripts/launch.cmd, scripts/collect_telemetry.ps1 dist/scripts/
+          Copy-Item README.md, LICENSE, vesper.example.toml dist/
+          Copy-Item .vesper-root dist/
+          $pkg = Join-Path $env:RUNNER_TEMP agility.zip
+          Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.614.1/microsoft.direct3d.d3d12.1.614.1.nupkg' -OutFile $pkg
+          Expand-Archive $pkg -DestinationPath "$env:RUNNER_TEMP/agility" -Force
+          $sdk = Get-ChildItem "$env:RUNNER_TEMP/agility" -Recurse -Filter D3D12Core.dll | Where-Object { $_.FullName -match '[\\/]x64[\\/]' } | Select-Object -First 1
+          if (!$sdk) { throw 'Missing x64 Agility SDK' }
+          Copy-Item "$($sdk.Directory.FullName)/D3D12Core.dll", "$($sdk.Directory.FullName)/d3d12SDKLayers.dll" dist/target/release/D3D12/
+          Get-ChildItem "$env:RUNNER_TEMP/agility" -Recurse -File | Where-Object { $_.Name -match '^(license|notice|thirdparty)' } | ForEach-Object { Copy-Item $_.FullName dist/ }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vesper-windows-x64
+          path: dist/
+          include-hidden-files: true
+          if-no-files-found: error
